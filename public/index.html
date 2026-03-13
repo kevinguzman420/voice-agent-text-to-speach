@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Voz del Agente Dinámico</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: #f4f4f9; margin: 0; }
+        .container { text-align: center; }
+        button { 
+            padding: 20px 40px; 
+            font-size: 1.5rem; 
+            cursor: pointer; 
+            border-radius: 50px; 
+            border: none; 
+            background: #007bff; 
+            color: white; 
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            transition: all 0.2s; 
+        }
+        button:active { background: #0056b3; transform: scale(0.95); }
+        button.recording { background: #dc3545; animation: pulse 1.5s infinite; }
+        #status { margin-top: 30px; font-weight: bold; color: #555; max-width: 400px; text-align: center; line-height: 1.4; }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.4); }
+            70% { box-shadow: 0 0 0 15px rgba(220, 53, 69, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <button id="recordBtn">Presiona para Hablar</button>
+        <div id="status">Esperando conexión...</div>
+    </div>
+
+    <script>
+        const socket = io();
+        const recordBtn = document.getElementById('recordBtn');
+        const status = document.getElementById('status');
+        let mediaRecorder;
+        let audioChunks = [];
+
+        socket.on('connect', () => {
+            status.innerText = "Conectado. Mantén presionado para hablar.";
+        });
+
+        recordBtn.addEventListener('mousedown', async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = (event) => {
+                    audioChunks.push(event.data);
+                };
+
+                mediaRecorder.onstop = async () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                    // Convertimos Blob a ArrayBuffer para enviar por Socket.io
+                    const arrayBuffer = await audioBlob.arrayBuffer();
+                    socket.emit('audio-message', arrayBuffer);
+                    status.innerText = "Procesando voz...";
+                };
+
+                mediaRecorder.start();
+                status.innerText = "Escuchando...";
+                recordBtn.innerText = "Suelta para enviar";
+                recordBtn.classList.add('recording');
+            } catch (err) {
+                status.innerText = "Error de micrófono: " + err.message;
+            }
+        });
+
+        recordBtn.addEventListener('mouseup', () => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+                recordBtn.innerText = "Presiona para Hablar";
+                recordBtn.classList.remove('recording');
+            }
+        });
+
+        socket.on('audio-response', (data) => {
+            status.innerText = `[${data.role}] - ${data.text}`;
+            
+            // data.audio llega como un ArrayBuffer binario
+            const audioBlob = new Blob([data.audio], { type: 'audio/mp3' });
+            const audioUrl = URL.createObjectURL(audioBlob);
+            const audio = new Audio(audioUrl);
+            audio.play();
+        });
+
+        socket.on('error', (msg) => {
+            status.innerText = "Error: " + msg;
+            recordBtn.classList.remove('recording');
+        });
+    </script>
+</body>
+</html>
